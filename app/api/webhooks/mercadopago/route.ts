@@ -5,6 +5,7 @@ import {
   getMercadoPagoPayment,
   verifyMercadoPagoWebhookSignature,
 } from '@/lib/mercadopago';
+import type { MercadoPagoOrderLookup } from '@/core/domain/repositories/order.repository.interface';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,65 @@ function readNotificationId(value: unknown): string | null {
     return String(value);
   }
   return null;
+}
+
+function parseOrderId(externalReference: string | null): number | null {
+  if (!externalReference || !/^[1-9]\d*$/.test(externalReference)) return null;
+  const orderId = Number(externalReference);
+  return Number.isSafeInteger(orderId) ? orderId : null;
+}
+
+function amountToCents(amount: number): number | null {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const cents = Math.round(amount * 100);
+  if (
+    !Number.isSafeInteger(cents) ||
+    cents < 1 ||
+    Math.abs(amount - cents / 100) > 1e-8
+  ) {
+    return null;
+  }
+  return cents;
+}
+
+function summarizeProviderOrder(order: unknown) {
+  if (!order || typeof order !== 'object') return null;
+  const details = order as Record<string, unknown>;
+  return {
+    id: readNotificationId(details.id),
+    type: typeof details.type === 'string' ? details.type : null,
+  };
+}
+
+function paymentOrderDiagnostics(params: {
+  paymentId: string;
+  externalReference: string | null;
+  preferenceId: string | null;
+  providerOrder: unknown;
+  currencyId: string | null;
+  transactionAmount: number;
+  order: MercadoPagoOrderLookup | null;
+  reasons: string[];
+}) {
+  return {
+    paymentId: params.paymentId,
+    external_reference: params.externalReference,
+    preference_id: params.preferenceId,
+    provider_order: summarizeProviderOrder(params.providerOrder),
+    currency_id: params.currencyId,
+    transaction_amount: params.transactionAmount,
+    order_found_in_prisma: params.order
+      ? {
+          id: params.order.id,
+          status: params.order.status,
+          paid: params.order.paid,
+          paymentMethod: params.order.paymentMethod,
+          totalInCents: params.order.totalInCents,
+          preferenceId: params.order.preferenceId,
+        }
+      : null,
+    rejection_reasons: params.reasons,
+  };
 }
 
 export async function POST(request: Request) {
@@ -92,36 +152,105 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true, paid: false });
     }
 
-    const orderId = Number(payment.external_reference);
-    const preferenceId = payment.preference_id;
-    const amountInCents = Math.round(payment.transaction_amount * 100);
+    const externalReference = payment.external_reference?.trim() || null;
+    const orderIdFromReference = parseOrderId(externalReference);
+    const preferenceId = payment.preference_id?.trim() || null;
+    const amountInCents = amountToCents(payment.transaction_amount);
+    const order =
+      externalReference !== null
+        ? orderIdFromReference
+          ? await orderRepository.findMercadoPagoOrder({
+              orderId: orderIdFromReference,
+            })
+          : null
+        : preferenceId
+          ? await orderRepository.findMercadoPagoOrder({ preferenceId })
+          : null;
+    const rejectionReasons: string[] = [];
+
+    if (externalReference && !orderIdFromReference) {
+      rejectionReasons.push('external_reference no es un ID de pedido válido');
+    }
+    if (!externalReference && !preferenceId) {
+      rejectionReasons.push('faltan external_reference y preference_id');
+    }
+    if (!order) rejectionReasons.push('no se encontró el pedido');
+    if (order && order.paymentMethod !== 'MERCADO_PAGO') {
+      rejectionReasons.push('el pedido no tiene una preferencia de Mercado Pago');
+    }
+    if (order && !order.preferenceId) {
+      rejectionReasons.push('el pedido no tiene una preferencia guardada');
+    }
     if (
-      !Number.isSafeInteger(orderId) ||
-      orderId < 1 ||
-      !preferenceId ||
-      payment.currency_id !== 'ARS' ||
-      !Number.isSafeInteger(amountInCents)
+      preferenceId &&
+      order?.preferenceId &&
+      preferenceId !== order.preferenceId
+    ) {
+      rejectionReasons.push('preference_id no coincide con el pedido');
+    }
+    if (
+      payment.currency_id &&
+      payment.currency_id.trim().toUpperCase() !== 'ARS'
+    ) {
+      rejectionReasons.push('currency_id no es ARS');
+    }
+    if (amountInCents === null) {
+      rejectionReasons.push('transaction_amount no es válido');
+    }
+    if (
+      order &&
+      amountInCents !== null &&
+      order.totalInCents !== amountInCents
+    ) {
+      rejectionReasons.push('transaction_amount no coincide con el total del pedido');
+    }
+
+    if (
+      rejectionReasons.length > 0 ||
+      !order ||
+      !order.preferenceId ||
+      amountInCents === null
     ) {
       console.warn(
-        `[webhooks/mercadopago] Pago aprobado ${payment.id} sin datos válidos del pedido.`
+        '[webhooks/mercadopago] Pago aprobado rechazado por validación.',
+        paymentOrderDiagnostics({
+          paymentId: payment.id,
+          externalReference,
+          preferenceId,
+          providerOrder: payment.order,
+          currencyId: payment.currency_id ?? null,
+          transactionAmount: payment.transaction_amount,
+          order,
+          reasons: rejectionReasons,
+        })
       );
       return NextResponse.json({ received: true, paid: false });
     }
 
     const paymentResult = await orderRepository.markOrderPaid({
-      orderId,
+      orderId: order.id,
       paymentId: payment.id,
-      preferenceId,
+      preferenceId: order.preferenceId,
       amountInCents,
     });
     if (!paymentResult.paid) {
       console.warn(
-        `[webhooks/mercadopago] No se pudo asociar el pago ${payment.id} al pedido ${orderId}; verificá referencia, preferencia y monto.`
+        '[webhooks/mercadopago] El repositorio rechazó el pago aprobado.',
+        paymentOrderDiagnostics({
+          paymentId: payment.id,
+          externalReference,
+          preferenceId,
+          providerOrder: payment.order,
+          currencyId: payment.currency_id ?? null,
+          transactionAmount: payment.transaction_amount,
+          order,
+          reasons: ['rechazo del repositorio (duplicado o cambio concurrente)'],
+        })
       );
     }
     if (paymentResult.requiresManualReview) {
       console.warn(
-        `[webhooks/mercadopago] El pago ${payment.id} del pedido ${orderId} fue aprobado después de liberarse la reserva; requiere revisión manual.`
+        `[webhooks/mercadopago] El pago ${payment.id} del pedido ${order.id} fue aprobado después de liberarse la reserva; requiere revisión manual.`
       );
     }
     return NextResponse.json({

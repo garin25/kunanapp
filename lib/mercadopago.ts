@@ -8,17 +8,29 @@ const preferenceResponseSchema = z.object({
   init_point: z.string().url(),
 });
 
+const paymentAmountSchema = z
+  .union([
+    z.number().finite(),
+    z.string().regex(/^\d+(?:\.\d+)?$/),
+  ])
+  .transform(Number);
+
 const paymentResponseSchema = z.object({
   id: z.union([z.string(), z.number()]).transform(String),
   status: z.string(),
-  transaction_amount: z.number().finite(),
+  transaction_amount: paymentAmountSchema,
   currency_id: z.string().nullable().optional(),
-  external_reference: z.string().nullable(),
+  external_reference: z
+    .union([z.string(), z.number()])
+    .transform(String)
+    .nullable()
+    .optional(),
   preference_id: z
     .union([z.string(), z.number()])
     .transform(String)
     .nullable()
     .optional(),
+  order: z.unknown().optional(),
 });
 
 export type MercadoPagoCheckoutItem = {

@@ -43,6 +43,15 @@ export interface MercadoPagoOrderPaymentResult {
   requiresManualReview: boolean;
 }
 
+export interface MercadoPagoOrderLookup {
+  id: number;
+  status: OrderStatus;
+  paid: boolean;
+  paymentMethod: OrderPaymentMethod;
+  totalInCents: number;
+  preferenceId: string | null;
+}
+
 export interface AdminOrdersPage {
   orders: {
     id: number;
@@ -88,6 +97,10 @@ export interface IOrderRepository {
   hasActiveReservation(productId: number, variantId?: number | null): Promise<boolean>;
   expireOrders(cutoffDate?: Date): Promise<number>;
   setMercadoPagoPreference(orderId: number, preferenceId: string): Promise<boolean>;
+  findMercadoPagoOrder(params: {
+    orderId?: number;
+    preferenceId?: string;
+  }): Promise<MercadoPagoOrderLookup | null>;
   markOrderPaid(params: {
     orderId: number;
     paymentId: string;

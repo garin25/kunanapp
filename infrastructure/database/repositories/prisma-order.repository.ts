@@ -1,6 +1,7 @@
 import { prisma } from '../prisma.client';
 import type {
   IOrderRepository,
+  MercadoPagoOrderLookup,
   MercadoPagoOrderPaymentResult,
   ProductStockInfo,
   ReservationLineInput,
@@ -290,6 +291,53 @@ export class PrismaOrderRepository implements IOrderRepository {
       data: { mercadoPagoPreferenceId: preferenceId },
     });
     return result.count === 1;
+  }
+
+  async findMercadoPagoOrder({
+    orderId,
+    preferenceId,
+  }: {
+    orderId?: number;
+    preferenceId?: string;
+  }): Promise<MercadoPagoOrderLookup | null> {
+    const order = orderId
+      ? await prisma.pedido.findUnique({
+          where: { id: orderId },
+          select: {
+            id: true,
+            estado: true,
+            pagado: true,
+            metodoPago: true,
+            total: true,
+            mercadoPagoPreferenceId: true,
+          },
+        })
+      : preferenceId
+        ? await prisma.pedido.findUnique({
+            where: { mercadoPagoPreferenceId: preferenceId },
+            select: {
+              id: true,
+              estado: true,
+              pagado: true,
+              metodoPago: true,
+              total: true,
+              mercadoPagoPreferenceId: true,
+            },
+          })
+        : null;
+
+    if (!order) return null;
+
+    return {
+      id: order.id,
+      status: order.estado as OrderStatus,
+      paid: order.pagado,
+      paymentMethod: order.mercadoPagoPreferenceId
+        ? 'MERCADO_PAGO'
+        : order.metodoPago,
+      totalInCents: Math.round(Number(order.total) * 100),
+      preferenceId: order.mercadoPagoPreferenceId,
+    };
   }
 
   async markOrderPaid({
