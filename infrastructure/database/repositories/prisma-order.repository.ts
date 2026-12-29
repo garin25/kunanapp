@@ -225,7 +225,7 @@ export class PrismaOrderRepository implements IOrderRepository {
 
   async expireOrders(cutoffDate = new Date()): Promise<number> {
     const expiredOrders = await prisma.pedido.findMany({
-      where: { estado: 'PENDIENTE', expiraEn: { lte: cutoffDate } },
+      where: { estado: 'PENDIENTE', pagado: false, expiraEn: { lte: cutoffDate } },
       select: { id: true },
       orderBy: { id: 'asc' },
     });
@@ -234,7 +234,12 @@ export class PrismaOrderRepository implements IOrderRepository {
     for (const { id } of expiredOrders) {
       const didExpire = await prisma.$transaction(async (tx) => {
         const update = await tx.pedido.updateMany({
-          where: { id, estado: 'PENDIENTE', expiraEn: { lte: cutoffDate } },
+          where: {
+            id,
+            estado: 'PENDIENTE',
+            pagado: false,
+            expiraEn: { lte: cutoffDate },
+          },
           data: { estado: 'EXPIRADO' },
         });
         if (update.count === 0) return false;
@@ -262,6 +267,78 @@ export class PrismaOrderRepository implements IOrderRepository {
     return expiredCount;
   }
 
+  async setMercadoPagoPreference(
+    orderId: number,
+    preferenceId: string
+  ): Promise<boolean> {
+    const result = await prisma.pedido.updateMany({
+      where: {
+        id: orderId,
+        estado: 'PENDIENTE',
+        pagado: false,
+        expiraEn: { gt: new Date() },
+      },
+      data: { mercadoPagoPreferenceId: preferenceId },
+    });
+    return result.count === 1;
+  }
+
+  async markOrderPaid({
+    orderId,
+    paymentId,
+    preferenceId,
+    amountInCents,
+  }: {
+    orderId: number;
+    paymentId: string;
+    preferenceId: string;
+    amountInCents: number;
+  }): Promise<boolean> {
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.pedido.findUnique({
+        where: { id: orderId },
+        select: {
+          pagado: true,
+          total: true,
+          mercadoPagoPreferenceId: true,
+          mercadoPagoPaymentId: true,
+        },
+      });
+      if (!order || Math.round(Number(order.total) * 100) !== amountInCents) {
+        return false;
+      }
+      if (order.mercadoPagoPreferenceId !== preferenceId) return false;
+      if (order.pagado) {
+        return order.mercadoPagoPaymentId === paymentId;
+      }
+
+      const paymentInUse = await tx.pedido.findUnique({
+        where: { mercadoPagoPaymentId: paymentId },
+        select: { id: true },
+      });
+      if (paymentInUse && paymentInUse.id !== orderId) return false;
+
+      const update = await tx.pedido.updateMany({
+        where: {
+          id: orderId,
+          pagado: false,
+          mercadoPagoPreferenceId: preferenceId,
+        },
+        data: { pagado: true, mercadoPagoPaymentId: paymentId },
+      });
+      if (update.count === 1) return true;
+
+      const updatedOrder = await tx.pedido.findUnique({
+        where: { id: orderId },
+        select: { pagado: true, mercadoPagoPaymentId: true },
+      });
+      return (
+        updatedOrder?.pagado === true &&
+        updatedOrder.mercadoPagoPaymentId === paymentId
+      );
+    });
+  }
+
   async decideOrder(orderId: number, decision: 'confirm' | 'discard'): Promise<OrderStatus> {
     const now = new Date();
     return prisma.$transaction(async (tx) => {
@@ -274,7 +351,13 @@ export class PrismaOrderRepository implements IOrderRepository {
         throw new OrderReservationError('El pedido ya fue procesado o no existe.');
       }
 
-      if (decision === 'confirm' && order.expiraEn <= now) {
+      if (decision === 'discard' && order.pagado) {
+        throw new OrderReservationError(
+          'El pedido ya está pagado. Gestioná el reembolso antes de descartarlo.'
+        );
+      }
+
+      if (decision === 'confirm' && !order.pagado && order.expiraEn <= now) {
         throw new OrderReservationError(
           'La reserva venció. El stock fue liberado; el pedido debe revisarse nuevamente.'
         );
@@ -285,7 +368,9 @@ export class PrismaOrderRepository implements IOrderRepository {
         where: {
           id: orderId,
           estado: 'PENDIENTE',
-          ...(decision === 'confirm' ? { expiraEn: { gt: now } } : {}),
+          ...(decision === 'confirm' && !order.pagado
+            ? { expiraEn: { gt: now } }
+            : {}),
         },
         data: { estado: nextStatus },
       });
@@ -330,6 +415,7 @@ export class PrismaOrderRepository implements IOrderRepository {
       orders: orders.map((order) => ({
         id: order.id,
         status: order.estado as OrderStatus,
+        paid: order.pagado,
         total: Number(order.total),
         deliveryMethod: order.metodoEntrega,
         deliveryDetails: order.detalleEntrega,

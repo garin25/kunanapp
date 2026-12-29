@@ -14,6 +14,7 @@ export interface OrderItem {
 export interface Order {
   id: number;
   status: OrderStatus;
+  paid: boolean;
   total: number;
   deliveryMethod: string;
   deliveryDetails: string;

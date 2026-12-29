@@ -170,6 +170,11 @@ export function OrdersManager({
         >
           {orderStatusLabels[order.status]}
         </span>
+        {order.paid && (
+          <span className="rounded-full bg-[#e5f0e2] px-3 py-1 text-[10px] font-medium text-[#4d7548]">
+            Pagado
+          </span>
+        )}
       </div>
       <ul className="mt-4 space-y-2 border-y border-[#eee6dc] py-3 text-sm">
         {order.items.map((item) => (
@@ -200,7 +205,14 @@ export function OrdersManager({
         <p className="break-words">{order.deliveryDetails}</p>
         {isPendingOrder && (
           <p aria-live="polite">
-            {reservationTimeRemaining(order.expiresAt, currentTime)}
+            {order.paid
+              ? 'Pago aprobado; confirmá el pedido para completar la preparación.'
+              : reservationTimeRemaining(order.expiresAt, currentTime)}
+          </p>
+        )}
+        {order.paid && !isPendingOrder && (
+          <p className="font-semibold text-[#8c6f35]">
+            Pago aprobado; este pedido requiere revisión manual.
           </p>
         )}
       </div>
@@ -216,14 +228,16 @@ export function OrdersManager({
               ? 'Procesando…'
               : 'Confirmar pedido'}
           </button>
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={() => processOrder(order, 'discard')}
-            className="rounded-full border border-[#e0d5c7] px-4 py-2.5 text-xs font-medium text-[#766e66] transition hover:bg-[#f6efe5] disabled:opacity-50"
-          >
-            Descartar y liberar stock
-          </button>
+          {!order.paid && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => processOrder(order, 'discard')}
+              className="rounded-full border border-[#e0d5c7] px-4 py-2.5 text-xs font-medium text-[#766e66] transition hover:bg-[#f6efe5] disabled:opacity-50"
+            >
+              Descartar y liberar stock
+            </button>
+          )}
         </div>
       )}
     </article>
@@ -234,8 +248,8 @@ export function OrdersManager({
       <div className="mb-5">
         <h2 className="font-serif text-3xl text-[#262320]">Pedidos</h2>
         <p className="mt-1 text-sm text-[#766e66]">
-          Los pedidos se registran al iniciar WhatsApp; confirmá solo cuando
-          recibas el mensaje del cliente. Las reservas vencen a las{' '}
+          Los pedidos se registran al iniciar WhatsApp o Mercado Pago. Los pagos
+          con Mercado Pago se actualizan automáticamente; las reservas impagas vencen a las{' '}
           {ORDER_RESERVATION_HOURS} horas.
         </p>
       </div>

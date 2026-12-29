@@ -36,6 +36,7 @@ export interface AdminOrdersPage {
   orders: {
     id: number;
     status: OrderStatus;
+    paid: boolean;
     total: number;
     deliveryMethod: string;
     deliveryDetails: string;
@@ -73,6 +74,13 @@ export interface IOrderRepository {
   }): Promise<CreatedOrderResult>;
   hasActiveReservation(productId: number, variantId?: number | null): Promise<boolean>;
   expireOrders(cutoffDate?: Date): Promise<number>;
+  setMercadoPagoPreference(orderId: number, preferenceId: string): Promise<boolean>;
+  markOrderPaid(params: {
+    orderId: number;
+    paymentId: string;
+    preferenceId: string;
+    amountInCents: number;
+  }): Promise<boolean>;
   decideOrder(orderId: number, decision: 'confirm' | 'discard'): Promise<OrderStatus>;
   getAdminOrdersPage(page: number, pageSize?: number): Promise<AdminOrdersPage>;
 }

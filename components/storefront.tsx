@@ -52,6 +52,7 @@ const maxCartLineItems = 50;
 const maxCartItemQuantity = 100;
 const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? '';
 const isWhatsAppConfigured = /^\d{10,15}$/.test(whatsappNumber);
+const isMercadoPagoEnabled = process.env.NEXT_PUBLIC_MP_ENABLED === 'true';
 
 function restoreCartItems(
   storedValue: string,
@@ -334,6 +335,9 @@ export function Storefront({
   const [deliveryMethod, setDeliveryMethod] = useState<
     'pickup' | 'moto' | 'correo'
   >('pickup');
+  const [paymentMethod, setPaymentMethod] = useState<'whatsapp' | 'mercadopago'>(
+    'whatsapp'
+  );
   const [pickupLocation, setPickupLocation] = useState<
     'Rafael Castillo' | 'Universidad de Morón'
   >('Rafael Castillo');
@@ -572,6 +576,7 @@ export function Storefront({
     setReservationAvailability(null);
     setShowCartDetail(false);
     setDeliveryMethod('pickup');
+    setPaymentMethod('whatsapp');
     setPickupLocation('Rafael Castillo');
     setDeliveryAddress({
       street: '',
@@ -654,6 +659,60 @@ export function Storefront({
         console.error('No se pudo registrar la reserva del pedido.', error);
         setReservationMessage(
           'No pudimos registrar la reserva. El stock no fue reservado; intentá nuevamente.'
+        );
+      }
+    });
+  };
+  const payWithMercadoPago = () => {
+    setReservationMessage('');
+    setReservationAvailability(null);
+
+    const lines = Object.values(cartItems).map(({ product, quantity }) => ({
+      productId: product.id ?? 0,
+      variantId: product.selectedVariant?.id ?? null,
+      quantity,
+    }));
+    if (lines.some((line) => line.productId < 1)) {
+      setReservationMessage(
+        'No se pudo identificar un producto del pedido. Actualizá la página e intentá nuevamente.'
+      );
+      return;
+    }
+
+    const deliveryDetails =
+      deliveryMethod === 'pickup'
+        ? deliveryLabel
+        : `${deliveryLabel} — ${deliveryAddress.street} ${deliveryAddress.number}, ${deliveryAddress.neighborhood}, ${deliveryAddress.city} (${deliveryAddress.postalCode})`;
+
+    startReservation(async () => {
+      try {
+        const response = await fetch('/api/checkout/preference', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lines, deliveryMethod, deliveryDetails }),
+        });
+        const result: unknown = await response.json();
+        const data =
+          result && typeof result === 'object'
+            ? (result as Record<string, unknown>)
+            : {};
+
+        if (!response.ok) {
+          setReservationMessage(
+            typeof data.error === 'string'
+              ? data.error
+              : 'No pudimos iniciar el pago. Intentá nuevamente.'
+          );
+          return;
+        }
+        if (typeof data.initPoint !== 'string') {
+          throw new Error('La respuesta de pago no contiene el enlace de Checkout Pro.');
+        }
+        window.location.assign(data.initPoint);
+      } catch (error) {
+        console.error('No se pudo iniciar el pago con Mercado Pago.', error);
+        setReservationMessage(
+          'No pudimos iniciar el pago con Mercado Pago. Intentá nuevamente.'
         );
       }
     });
@@ -1010,15 +1069,71 @@ export function Storefront({
               </div>
             )}
             {cartStep === 2 && (
+              <fieldset className="mt-4 space-y-2">
+                <legend className="mb-2 text-[10px] font-semibold tracking-[0.12em] uppercase">
+                  ¿Cómo querés pagar?
+                </legend>
+                <label className="flex cursor-pointer gap-3 border border-[#e9e0d4] p-3 text-xs">
+                  <input
+                    type="radio"
+                    name="payment"
+                    value="whatsapp"
+                    checked={paymentMethod === 'whatsapp'}
+                    onChange={() => setPaymentMethod('whatsapp')}
+                    className="mt-0.5 accent-[#b48b36]"
+                  />
+                  <span>
+                    <span className="block font-semibold">
+                      Acordar pago por WhatsApp
+                    </span>
+                    <span className="text-[#766e66]">Efectivo o transferencia</span>
+                  </span>
+                </label>
+                {isMercadoPagoEnabled && (
+                  <label className="flex cursor-pointer gap-3 border border-[#e9e0d4] p-3 text-xs">
+                    <input
+                      type="radio"
+                      name="payment"
+                      value="mercadopago"
+                      checked={paymentMethod === 'mercadopago'}
+                      onChange={() => setPaymentMethod('mercadopago')}
+                      className="mt-0.5 accent-[#b48b36]"
+                    />
+                    <span>
+                      <span className="block font-semibold">
+                        Pagar con Mercado Pago
+                      </span>
+                      <span className="text-[#766e66]">
+                        Tarjeta, débito o dinero en cuenta
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </fieldset>
+            )}
+            {deliveryMethod !== 'pickup' && cartStep === 2 && (
+              <p className="mt-2 text-xs text-[#766e66]">
+                El costo de envío se coordina y abona aparte.
+              </p>
+            )}
+            {cartStep === 2 && (
               <button
                 type="button"
                 disabled={!canSendOrder || reservationPending}
-                onClick={sendOrderToWhatsApp}
+                onClick={
+                  paymentMethod === 'mercadopago'
+                    ? payWithMercadoPago
+                    : sendOrderToWhatsApp
+                }
                 className="mt-5 block w-full rounded-full bg-[#262320] px-5 py-4 text-center text-[10px] font-semibold tracking-[0.08em] text-white uppercase disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {reservationPending
-                  ? 'Reservando stock…'
-                  : 'Enviar pedido por WhatsApp'}
+                  ? paymentMethod === 'mercadopago'
+                    ? 'Conectando con Mercado Pago…'
+                    : 'Reservando stock…'
+                  : paymentMethod === 'mercadopago'
+                    ? `Pagar con Mercado Pago — ${money(orderTotal)}`
+                    : 'Enviar pedido por WhatsApp'}
               </button>
             )}
             {reservationAvailability && cartStep === 2 && (
