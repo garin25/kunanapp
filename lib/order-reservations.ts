@@ -11,6 +11,10 @@ import type {
   AdminOrdersPage,
   ReservationAvailability,
 } from '@/core/domain/repositories/order.repository.interface';
+import type {
+  OrderAction,
+  OrderPaymentMethod,
+} from '@/core/domain/entities/order.entity';
 
 export { OrderReservationError };
 export type {
@@ -94,15 +98,23 @@ export async function createOrderReservation({
   lines,
   deliveryMethod,
   deliveryDetails,
+  paymentMethod = 'WHATSAPP',
 }: {
   lines: ReservationLineInput[];
   deliveryMethod: string;
   deliveryDetails: string;
+  paymentMethod?: OrderPaymentMethod;
 }) {
-  return createOrderUseCase.execute({ lines, deliveryMethod, deliveryDetails });
+  return createOrderUseCase.execute(
+    { lines, deliveryMethod, deliveryDetails },
+    paymentMethod
+  );
 }
 
-export async function decideOrderReservation(orderId: number, decision: 'confirm' | 'discard') {
+export async function decideOrderReservation(
+  orderId: number,
+  decision: OrderAction
+) {
   return decideOrderUseCase.execute({ orderId, decision });
 }
 

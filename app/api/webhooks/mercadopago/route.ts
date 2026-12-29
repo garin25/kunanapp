@@ -108,18 +108,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true, paid: false });
     }
 
-    const markedPaid = await orderRepository.markOrderPaid({
+    const paymentResult = await orderRepository.markOrderPaid({
       orderId,
       paymentId: payment.id,
       preferenceId,
       amountInCents,
     });
-    if (!markedPaid) {
+    if (!paymentResult.paid) {
       console.warn(
         `[webhooks/mercadopago] No se pudo asociar el pago ${payment.id} al pedido ${orderId}; verificá referencia, preferencia y monto.`
       );
     }
-    return NextResponse.json({ received: true, paid: markedPaid });
+    if (paymentResult.requiresManualReview) {
+      console.warn(
+        `[webhooks/mercadopago] El pago ${payment.id} del pedido ${orderId} fue aprobado después de liberarse la reserva; requiere revisión manual.`
+      );
+    }
+    return NextResponse.json({
+      received: true,
+      paid: paymentResult.paid,
+      status: paymentResult.status,
+      requiresManualReview: paymentResult.requiresManualReview,
+    });
   } catch (error) {
     console.error('[webhooks/mercadopago] No se pudo procesar el pago:', error);
     return NextResponse.json(

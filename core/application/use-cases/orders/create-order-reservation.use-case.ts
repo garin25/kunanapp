@@ -1,3 +1,4 @@
+import type { OrderPaymentMethod } from '@/core/domain/entities/order.entity';
 import type { IOrderRepository } from '@/core/domain/repositories/order.repository.interface';
 import {
   createOrderReservationSchema,
@@ -8,7 +9,10 @@ import { ORDER_RESERVATION_HOURS } from '@/lib/order-config';
 export class CreateOrderReservationUseCase {
   constructor(private readonly orderRepository: IOrderRepository) {}
 
-  async execute(input: unknown) {
+  async execute(
+    input: unknown,
+    paymentMethod: OrderPaymentMethod = 'WHATSAPP'
+  ) {
     const validated: CreateOrderReservationDTO = createOrderReservationSchema.parse(input);
 
     // Mantenimiento preventivo: liberar reservas vencidas antes de evaluar stock
@@ -26,6 +30,7 @@ export class CreateOrderReservationUseCase {
       lines: validated.lines,
       deliveryMethod: validated.deliveryMethod,
       deliveryDetails: validated.deliveryDetails,
+      paymentMethod,
       expiresAt,
       productsMap,
     });

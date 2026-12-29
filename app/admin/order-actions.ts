@@ -8,6 +8,7 @@ import { DecideOrderReservationUseCase } from '@/core/application/use-cases/orde
 import { GetAdminOrdersUseCase } from '@/core/application/use-cases/orders/get-admin-orders.use-case';
 import { AdminSessionService } from '@/infrastructure/services/admin-session.service';
 import { OrderReservationError } from '@/core/domain/errors/order-reservation.error';
+import type { OrderAction } from '@/core/domain/entities/order.entity';
 
 const orderRepository = new PrismaOrderRepository();
 const decideOrderUseCase = new DecideOrderReservationUseCase(orderRepository);
@@ -24,13 +25,18 @@ export async function loadAdminOrdersAction(page: number) {
 
 export async function processOrderAction(
   orderId: number,
-  decision: 'confirm' | 'discard'
+  decision: OrderAction
 ) {
   await AdminSessionService.requireAdmin();
   if (!Number.isInteger(orderId) || orderId < 1) {
     return { error: 'El pedido seleccionado no es válido.' };
   }
-  if (decision !== 'confirm' && decision !== 'discard') {
+  if (
+    decision !== 'confirm_payment' &&
+    decision !== 'mark_ready' &&
+    decision !== 'mark_delivered' &&
+    decision !== 'discard'
+  ) {
     return { error: 'La acción seleccionada no es válida.' };
   }
   try {

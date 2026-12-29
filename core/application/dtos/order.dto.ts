@@ -9,16 +9,17 @@ export const reservationLineSchema = z.object({
 export const createOrderReservationSchema = z.object({
   lines: z.array(reservationLineSchema).min(1, 'El pedido no contiene productos válidos.').max(50, 'Máximo 50 líneas.'),
   deliveryMethod: z.enum(['pickup', 'moto', 'correo'], {
-    errorMap: () => ({ message: 'El método de entrega no es válido.' }),
+    error: 'El método de entrega no es válido.',
   }),
   deliveryDetails: z.string().trim().min(1, 'Revisá los datos de entrega.').max(1000, 'Los datos de entrega superan el límite de caracteres.'),
 });
 
 export const decideOrderSchema = z.object({
   orderId: z.number().int().positive('ID de pedido inválido.'),
-  decision: z.enum(['confirm', 'discard'], {
-    errorMap: () => ({ message: 'La acción seleccionada no es válida.' }),
-  }),
+  decision: z.enum(
+    ['confirm_payment', 'mark_ready', 'mark_delivered', 'discard'],
+    { error: 'La acción seleccionada no es válida.' }
+  ),
 });
 
 export type ReservationLineDTO = z.infer<typeof reservationLineSchema>;

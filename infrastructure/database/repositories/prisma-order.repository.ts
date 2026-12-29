@@ -1,12 +1,17 @@
 import { prisma } from '../prisma.client';
 import type {
   IOrderRepository,
+  MercadoPagoOrderPaymentResult,
   ProductStockInfo,
   ReservationLineInput,
   CreatedOrderResult,
   AdminOrdersPage,
 } from '@/core/domain/repositories/order.repository.interface';
-import type { OrderStatus } from '@/core/domain/entities/order.entity';
+import type {
+  OrderAction,
+  OrderPaymentMethod,
+  OrderStatus,
+} from '@/core/domain/entities/order.entity';
 import { OrderReservationError } from '@/core/domain/errors/order-reservation.error';
 
 export class PrismaOrderRepository implements IOrderRepository {
@@ -83,12 +88,14 @@ export class PrismaOrderRepository implements IOrderRepository {
     lines,
     deliveryMethod,
     deliveryDetails,
+    paymentMethod,
     expiresAt,
     productsMap,
   }: {
     lines: ReservationLineInput[];
     deliveryMethod: string;
     deliveryDetails: string;
+    paymentMethod: OrderPaymentMethod;
     expiresAt: Date;
     productsMap: Map<number, ProductStockInfo>;
   }): Promise<CreatedOrderResult> {
@@ -181,6 +188,7 @@ export class PrismaOrderRepository implements IOrderRepository {
           total,
           metodoEntrega: deliveryMethod,
           detalleEntrega: deliveryDetails,
+          metodoPago: paymentMethod,
           expiraEn: expiresAt,
           items: { create: orderItemsToInsert },
         },
@@ -276,6 +284,7 @@ export class PrismaOrderRepository implements IOrderRepository {
         id: orderId,
         estado: 'PENDIENTE',
         pagado: false,
+        metodoPago: 'MERCADO_PAGO',
         expiraEn: { gt: new Date() },
       },
       data: { mercadoPagoPreferenceId: preferenceId },
@@ -293,53 +302,172 @@ export class PrismaOrderRepository implements IOrderRepository {
     paymentId: string;
     preferenceId: string;
     amountInCents: number;
-  }): Promise<boolean> {
+  }): Promise<MercadoPagoOrderPaymentResult> {
     return prisma.$transaction(async (tx) => {
       const order = await tx.pedido.findUnique({
         where: { id: orderId },
         select: {
           pagado: true,
           total: true,
+          estado: true,
+          metodoPago: true,
           mercadoPagoPreferenceId: true,
           mercadoPagoPaymentId: true,
         },
       });
-      if (!order || Math.round(Number(order.total) * 100) !== amountInCents) {
-        return false;
+      if (
+        !order ||
+        Math.round(Number(order.total) * 100) !== amountInCents ||
+        order.mercadoPagoPreferenceId !== preferenceId
+      ) {
+        return {
+          paid: false,
+          status: order?.estado ?? null,
+          requiresManualReview: false,
+        };
       }
-      if (order.mercadoPagoPreferenceId !== preferenceId) return false;
       if (order.pagado) {
-        return order.mercadoPagoPaymentId === paymentId;
+        const samePayment = order.mercadoPagoPaymentId === paymentId;
+        if (!samePayment) {
+          return {
+            paid: false,
+            status: order.estado,
+            requiresManualReview: false,
+          };
+        }
+        const normalizedStatus =
+          order.estado === 'PENDIENTE' || order.estado === 'CONFIRMADO'
+            ? 'POR_PREPARAR'
+            : order.estado === 'EXPIRADO' || order.estado === 'DESCARTADO'
+              ? 'REVISION_MANUAL'
+              : order.estado;
+        if (
+          normalizedStatus !== order.estado ||
+          order.metodoPago !== 'MERCADO_PAGO'
+        ) {
+          await tx.pedido.updateMany({
+            where: {
+              id: orderId,
+              estado: order.estado,
+              pagado: true,
+              mercadoPagoPaymentId: paymentId,
+              mercadoPagoPreferenceId: preferenceId,
+            },
+            data: {
+              estado: normalizedStatus,
+              metodoPago: 'MERCADO_PAGO',
+            },
+          });
+        }
+        return {
+          paid: true,
+          status: normalizedStatus,
+          requiresManualReview: normalizedStatus === 'REVISION_MANUAL',
+        };
       }
 
       const paymentInUse = await tx.pedido.findUnique({
         where: { mercadoPagoPaymentId: paymentId },
         select: { id: true },
       });
-      if (paymentInUse && paymentInUse.id !== orderId) return false;
+      if (paymentInUse && paymentInUse.id !== orderId) {
+        return {
+          paid: false,
+          status: order.estado,
+          requiresManualReview: false,
+        };
+      }
 
+      const nextStatus =
+        order.estado === 'EXPIRADO' || order.estado === 'DESCARTADO'
+          ? 'REVISION_MANUAL'
+          : order.estado === 'PENDIENTE' || order.estado === 'CONFIRMADO'
+            ? 'POR_PREPARAR'
+            : order.estado;
       const update = await tx.pedido.updateMany({
         where: {
           id: orderId,
+          estado: order.estado,
           pagado: false,
           mercadoPagoPreferenceId: preferenceId,
         },
-        data: { pagado: true, mercadoPagoPaymentId: paymentId },
+        data: {
+          pagado: true,
+          metodoPago: 'MERCADO_PAGO',
+          mercadoPagoPaymentId: paymentId,
+          estado: nextStatus,
+        },
       });
-      if (update.count === 1) return true;
+      if (update.count === 1) {
+        return {
+          paid: true,
+          status: nextStatus,
+          requiresManualReview: nextStatus === 'REVISION_MANUAL',
+        };
+      }
 
       const updatedOrder = await tx.pedido.findUnique({
         where: { id: orderId },
-        select: { pagado: true, mercadoPagoPaymentId: true },
+        select: {
+          pagado: true,
+          estado: true,
+          total: true,
+          metodoPago: true,
+          mercadoPagoPreferenceId: true,
+          mercadoPagoPaymentId: true,
+        },
       });
-      return (
+      if (
         updatedOrder?.pagado === true &&
         updatedOrder.mercadoPagoPaymentId === paymentId
-      );
+      ) {
+        return {
+          paid: true,
+          status: updatedOrder.estado,
+          requiresManualReview: updatedOrder.estado === 'REVISION_MANUAL',
+        };
+      }
+
+      if (
+        updatedOrder &&
+        updatedOrder.pagado === false &&
+        updatedOrder.mercadoPagoPreferenceId === preferenceId &&
+        Math.round(Number(updatedOrder.total) * 100) === amountInCents &&
+        (updatedOrder.estado === 'EXPIRADO' ||
+          updatedOrder.estado === 'DESCARTADO')
+      ) {
+        const reviewUpdate = await tx.pedido.updateMany({
+          where: {
+            id: orderId,
+            estado: updatedOrder.estado,
+            pagado: false,
+            mercadoPagoPreferenceId: preferenceId,
+          },
+          data: {
+            estado: 'REVISION_MANUAL',
+            pagado: true,
+            metodoPago: 'MERCADO_PAGO',
+            mercadoPagoPaymentId: paymentId,
+          },
+        });
+        if (reviewUpdate.count === 1) {
+          return {
+            paid: true,
+            status: 'REVISION_MANUAL',
+            requiresManualReview: true,
+          };
+        }
+      }
+
+      return {
+        paid: false,
+        status: updatedOrder?.estado ?? null,
+        requiresManualReview: false,
+      };
     });
   }
 
-  async decideOrder(orderId: number, decision: 'confirm' | 'discard'): Promise<OrderStatus> {
+  async decideOrder(orderId: number, decision: OrderAction): Promise<OrderStatus> {
     const now = new Date();
     return prisma.$transaction(async (tx) => {
       const order = await tx.pedido.findUnique({
@@ -347,55 +475,126 @@ export class PrismaOrderRepository implements IOrderRepository {
         include: { items: true },
       });
 
-      if (!order || order.estado !== 'PENDIENTE') {
+      if (!order) {
         throw new OrderReservationError('El pedido ya fue procesado o no existe.');
       }
 
-      if (decision === 'discard' && order.pagado) {
+      if (decision === 'confirm_payment') {
+        if (
+          order.estado !== 'PENDIENTE' ||
+          order.metodoPago !== 'WHATSAPP' ||
+          order.mercadoPagoPreferenceId !== null ||
+          order.pagado ||
+          order.expiraEn <= now
+        ) {
+          throw new OrderReservationError(
+            'Solo se puede confirmar el pago de una reserva vigente de WhatsApp.'
+          );
+        }
+        const confirmed = await tx.pedido.updateMany({
+          where: {
+            id: orderId,
+            estado: 'PENDIENTE',
+            metodoPago: 'WHATSAPP',
+            pagado: false,
+            expiraEn: { gt: now },
+          },
+          data: { estado: 'POR_PREPARAR', pagado: true },
+        });
+        if (confirmed.count === 0) {
+          throw new OrderReservationError(
+            'El pedido ya fue procesado o su reserva venció.'
+          );
+        }
+        return 'POR_PREPARAR';
+      }
+
+      if (decision === 'mark_ready') {
+        if (
+          !order.pagado ||
+          (order.estado !== 'POR_PREPARAR' && order.estado !== 'CONFIRMADO')
+        ) {
+          throw new OrderReservationError(
+            'El estado del pedido no permite realizar esta acción.'
+          );
+        }
+        const updated = await tx.pedido.updateMany({
+          where: {
+            id: orderId,
+            estado: order.estado,
+            pagado: true,
+          },
+          data: { estado: 'LISTO' },
+        });
+        if (updated.count === 0) {
+          throw new OrderReservationError(
+            'El pedido ya fue procesado por otro administrador.'
+          );
+        }
+        return 'LISTO';
+      }
+
+      if (decision === 'mark_delivered') {
+        if (!order.pagado || order.estado !== 'LISTO') {
+          throw new OrderReservationError(
+            'Solo se puede marcar como entregado un pedido listo y pagado.'
+          );
+        }
+        const updated = await tx.pedido.updateMany({
+          where: { id: orderId, estado: 'LISTO', pagado: true },
+          data: { estado: 'ENTREGADO' },
+        });
+        if (updated.count === 0) {
+          throw new OrderReservationError(
+            'El pedido ya fue procesado por otro administrador.'
+          );
+        }
+        return 'ENTREGADO';
+      }
+
+      if (order.estado !== 'PENDIENTE') {
+        throw new OrderReservationError('El pedido ya fue procesado o no existe.');
+      }
+      if (order.pagado) {
         throw new OrderReservationError(
           'El pedido ya está pagado. Gestioná el reembolso antes de descartarlo.'
         );
       }
-
-      if (decision === 'confirm' && !order.pagado && order.expiraEn <= now) {
+      if (order.expiraEn <= now) {
         throw new OrderReservationError(
           'La reserva venció. El stock fue liberado; el pedido debe revisarse nuevamente.'
         );
       }
-
-      const nextStatus: OrderStatus = decision === 'confirm' ? 'CONFIRMADO' : 'DESCARTADO';
-      const updated = await tx.pedido.updateMany({
+      const discarded = await tx.pedido.updateMany({
         where: {
           id: orderId,
           estado: 'PENDIENTE',
-          ...(decision === 'confirm' && !order.pagado
-            ? { expiraEn: { gt: now } }
-            : {}),
+          pagado: false,
+          expiraEn: { gt: now },
         },
-        data: { estado: nextStatus },
+        data: { estado: 'DESCARTADO' },
       });
-
-      if (updated.count === 0) {
-        throw new OrderReservationError('El pedido ya fue procesado o su reserva venció.');
+      if (discarded.count === 0) {
+        throw new OrderReservationError(
+          'El pedido ya fue procesado o su reserva venció.'
+        );
       }
 
-      if (decision === 'discard') {
-        for (const item of order.items) {
-          if (item.varianteId !== null) {
-            await tx.variante.updateMany({
-              where: { id: item.varianteId, productoId: item.productoId },
-              data: { stock: { increment: item.cantidad } },
-            });
-          } else {
-            await tx.producto.updateMany({
-              where: { id: item.productoId },
-              data: { stockGeneral: { increment: item.cantidad } },
-            });
-          }
+      for (const item of order.items) {
+        if (item.varianteId !== null) {
+          await tx.variante.updateMany({
+            where: { id: item.varianteId, productoId: item.productoId },
+            data: { stock: { increment: item.cantidad } },
+          });
+        } else {
+          await tx.producto.updateMany({
+            where: { id: item.productoId },
+            data: { stockGeneral: { increment: item.cantidad } },
+          });
         }
       }
 
-      return nextStatus;
+      return 'DESCARTADO';
     });
   }
 
@@ -416,6 +615,9 @@ export class PrismaOrderRepository implements IOrderRepository {
         id: order.id,
         status: order.estado as OrderStatus,
         paid: order.pagado,
+        paymentMethod: order.mercadoPagoPreferenceId
+          ? 'MERCADO_PAGO'
+          : order.metodoPago,
         total: Number(order.total),
         deliveryMethod: order.metodoEntrega,
         deliveryDetails: order.detalleEntrega,

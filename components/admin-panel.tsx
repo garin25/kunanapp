@@ -990,7 +990,7 @@ export function AdminPanel({
               initialOrders.filter((order) => order.status === 'PENDIENTE')
                 .length
             )}
-            detail="Reservas pendientes de confirmar"
+            detail="Reservas pendientes de pago"
             icon={ShoppingBag}
           />
           <StatCard

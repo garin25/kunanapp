@@ -58,7 +58,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const order = await createOrderUseCase.execute(validated.data);
+    const order = await createOrderUseCase.execute(
+      validated.data,
+      'MERCADO_PAGO'
+    );
     let preference: Awaited<ReturnType<typeof createMercadoPagoPreference>>;
 
     try {

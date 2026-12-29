@@ -9,10 +9,15 @@ import {
 } from '@/app/admin/order-actions';
 import type { AdminOrder, AdminOrdersPage } from '@/lib/order-reservations';
 import { ORDER_RESERVATION_HOURS } from '@/lib/order-config';
+import type { OrderAction } from '@/core/domain/entities/order.entity';
 
 const orderStatusLabels: Record<AdminOrder['status'], string> = {
   PENDIENTE: 'Pendiente',
-  CONFIRMADO: 'Confirmado',
+  POR_PREPARAR: 'Por preparar',
+  LISTO: 'Listo para entregar',
+  ENTREGADO: 'Entregado',
+  REVISION_MANUAL: 'Revisión manual',
+  CONFIRMADO: 'Confirmado (histórico)',
   DESCARTADO: 'Descartado',
   EXPIRADO: 'Expirado',
 };
@@ -37,10 +42,10 @@ function reservationTimeRemaining(expiresAt: string, currentTime: number | null)
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (!hours)
-    return `Te ${minutes === 1 ? 'queda' : 'quedan'} ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'} para confirmar el pedido.`;
+    return `La reserva se libera en ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}.`;
   if (!minutes)
-    return `Te ${hours === 1 ? 'queda' : 'quedan'} ${hours} ${hours === 1 ? 'hora' : 'horas'} para confirmar el pedido.`;
-  return `Te ${hours === 1 ? 'queda' : 'quedan'} ${hours} ${hours === 1 ? 'hora' : 'horas'} y ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'} para confirmar el pedido.`;
+    return `La reserva se libera en ${hours} ${hours === 1 ? 'hora' : 'horas'}.`;
+  return `La reserva se libera en ${hours} ${hours === 1 ? 'hora' : 'horas'} y ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}.`;
 }
 
 export function OrdersManager({
@@ -98,15 +103,26 @@ export function OrdersManager({
     };
   }, [loadPage, page]);
 
-  const processOrder = (order: AdminOrder, decision: 'confirm' | 'discard') => {
-    const actionLabel = decision === 'confirm' ? 'confirmar' : 'descartar';
+  const processOrder = (order: AdminOrder, action: OrderAction) => {
+    const actionLabel =
+      action === 'confirm_payment'
+        ? 'confirmar el pago'
+        : action === 'mark_ready'
+          ? 'marcar como listo'
+          : action === 'mark_delivered'
+            ? 'marcar como entregado'
+            : 'descartar';
+    const confirmationMessage =
+      action === 'confirm_payment'
+        ? 'El pago quedará confirmado y el stock reservado pasará a firme.'
+        : action === 'mark_ready'
+          ? 'El pedido quedará listo para retiro o entrega.'
+          : action === 'mark_delivered'
+            ? 'El pedido quedará marcado como entregado.'
+            : 'Se liberará el stock de la reserva impaga.';
     if (
       !window.confirm(
-        `¿Querés ${actionLabel} el pedido #${order.id}? ${
-          decision === 'confirm'
-            ? 'El stock reservado quedará descontado.'
-            : 'Las unidades reservadas volverán al stock.'
-        }`
+        `¿Querés ${actionLabel} el pedido #${order.id}? ${confirmationMessage}`
       )
     )
       return;
@@ -115,7 +131,7 @@ export function OrdersManager({
     setPendingOrderId(order.id);
     startTransition(async () => {
       try {
-        const result = await processOrderAction(order.id, decision);
+        const result = await processOrderAction(order.id, action);
         if (result.error) {
           setError(result.error);
           setPendingOrderId(null);
@@ -163,12 +179,19 @@ export function OrdersManager({
           className={`rounded-full px-3 py-1 text-[10px] font-medium ${
             order.status === 'PENDIENTE'
               ? 'bg-[#f8e9d2] text-[#8c6f35]'
-              : order.status === 'CONFIRMADO'
+              : order.status === 'POR_PREPARAR' ||
+                  order.status === 'LISTO' ||
+                  order.status === 'CONFIRMADO'
                 ? 'bg-[#e5f0e2] text-[#4d7548]'
-                : 'bg-[#f1e7d7] text-[#766e66]'
+                : order.status === 'REVISION_MANUAL'
+                  ? 'bg-[#fff0dc] text-[#8c6f35]'
+                  : 'bg-[#f1e7d7] text-[#766e66]'
           }`}
         >
           {orderStatusLabels[order.status]}
+        </span>
+        <span className="rounded-full border border-[#e9e0d4] px-3 py-1 text-[10px] font-medium text-[#766e66]">
+          {order.paymentMethod === 'MERCADO_PAGO' ? 'Mercado Pago' : 'WhatsApp'}
         </span>
         {order.paid && (
           <span className="rounded-full bg-[#e5f0e2] px-3 py-1 text-[10px] font-medium text-[#4d7548]">
@@ -205,30 +228,46 @@ export function OrdersManager({
         <p className="break-words">{order.deliveryDetails}</p>
         {isPendingOrder && (
           <p aria-live="polite">
-            {order.paid
-              ? 'Pago aprobado; confirmá el pedido para completar la preparación.'
+            {order.paymentMethod === 'MERCADO_PAGO'
+              ? `Esperando confirmación automática de Mercado Pago. ${reservationTimeRemaining(order.expiresAt, currentTime)}`
               : reservationTimeRemaining(order.expiresAt, currentTime)}
           </p>
         )}
-        {order.paid && !isPendingOrder && (
+        {order.status === 'REVISION_MANUAL' && (
           <p className="font-semibold text-[#8c6f35]">
-            Pago aprobado; este pedido requiere revisión manual.
+            Pago recibido después de liberarse la reserva. Revisá stock y resolución antes de continuar.
+          </p>
+        )}
+        {order.status === 'CONFIRMADO' && !order.paid && (
+          <p className="font-semibold text-[#8c6f35]">
+            Pedido histórico confirmado; el pago no quedó registrado. Verificá antes de continuar.
           </p>
         )}
       </div>
-      {isPendingOrder && (
+      {(isPendingOrder ||
+        (order.paid &&
+          (order.status === 'POR_PREPARAR' ||
+            order.status === 'CONFIRMADO')) ||
+        (order.paid && order.status === 'LISTO')) && (
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={() => processOrder(order, 'confirm')}
-            className="rounded-full bg-[#4d7548] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#3f633a] disabled:opacity-50"
-          >
-            {isPending && pendingOrderId === order.id
-              ? 'Procesando…'
-              : 'Confirmar pedido'}
-          </button>
-          {!order.paid && (
+          {isPendingOrder && order.paymentMethod === 'WHATSAPP' && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => processOrder(order, 'confirm_payment')}
+              className="rounded-full bg-[#4d7548] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#3f633a] disabled:opacity-50"
+            >
+              {isPending && pendingOrderId === order.id
+                ? 'Procesando…'
+                : 'Confirmar pago y pasar a preparación'}
+            </button>
+          )}
+          {isPendingOrder && order.paymentMethod === 'MERCADO_PAGO' && (
+            <p className="rounded-xl bg-[#f8e9d2] px-4 py-3 text-xs text-[#8c6f35]">
+              Mercado Pago actualiza el pago automáticamente. No lo confirmes desde el panel.
+            </p>
+          )}
+          {isPendingOrder && !order.paid && (
             <button
               type="button"
               disabled={isPending}
@@ -236,6 +275,32 @@ export function OrdersManager({
               className="rounded-full border border-[#e0d5c7] px-4 py-2.5 text-xs font-medium text-[#766e66] transition hover:bg-[#f6efe5] disabled:opacity-50"
             >
               Descartar y liberar stock
+            </button>
+          )}
+          {order.paid &&
+            (order.status === 'POR_PREPARAR' ||
+              order.status === 'CONFIRMADO') && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => processOrder(order, 'mark_ready')}
+                className="rounded-full bg-[#4d7548] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#3f633a] disabled:opacity-50"
+              >
+                {isPending && pendingOrderId === order.id
+                  ? 'Procesando…'
+                  : 'Marcar listo'}
+              </button>
+            )}
+          {order.paid && order.status === 'LISTO' && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => processOrder(order, 'mark_delivered')}
+              className="rounded-full bg-[#4d7548] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#3f633a] disabled:opacity-50"
+            >
+              {isPending && pendingOrderId === order.id
+                ? 'Procesando…'
+                : 'Marcar entregado'}
             </button>
           )}
         </div>

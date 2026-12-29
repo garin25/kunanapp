@@ -9,9 +9,18 @@ datasource db {
 
 enum EstadoPedido {
   PENDIENTE
+  POR_PREPARAR
+  LISTO
+  ENTREGADO
+  REVISION_MANUAL
   CONFIRMADO
   DESCARTADO
   EXPIRADO
+}
+
+enum MetodoPagoPedido {
+  WHATSAPP
+  MERCADO_PAGO
 }
 
 model Categoria {
@@ -73,17 +82,18 @@ model Variante {
 }
 
 model Pedido {
-  id                      Int          @id @default(autoincrement())
-  estado                  EstadoPedido @default(PENDIENTE)
-  pagado                  Boolean      @default(false)
-  total                   Decimal      @db.Decimal(10, 2)
-  metodoEntrega           String       @map("metodo_entrega") @db.VarChar(100)
-  detalleEntrega          String       @map("detalle_entrega") @db.VarChar(1000)
-  mercadoPagoPreferenceId String?      @unique @map("mercado_pago_preference_id") @db.VarChar(100)
-  mercadoPagoPaymentId    String?      @unique @map("mercado_pago_payment_id") @db.VarChar(100)
-  expiraEn                DateTime     @map("expira_en")
-  creadoEn                DateTime     @default(now()) @map("creado_en")
-  actualizadoEn           DateTime     @updatedAt @map("actualizado_en")
+  id                      Int              @id @default(autoincrement())
+  estado                  EstadoPedido     @default(PENDIENTE)
+  pagado                  Boolean          @default(false)
+  metodoPago              MetodoPagoPedido @default(WHATSAPP) @map("metodo_pago")
+  total                   Decimal          @db.Decimal(10, 2)
+  metodoEntrega           String           @map("metodo_entrega") @db.VarChar(100)
+  detalleEntrega          String           @map("detalle_entrega") @db.VarChar(1000)
+  mercadoPagoPreferenceId String?          @unique @map("mercado_pago_preference_id") @db.VarChar(100)
+  mercadoPagoPaymentId    String?          @unique @map("mercado_pago_payment_id") @db.VarChar(100)
+  expiraEn                DateTime         @map("expira_en")
+  creadoEn                DateTime         @default(now()) @map("creado_en")
+  actualizadoEn           DateTime         @updatedAt @map("actualizado_en")
   items                   ItemPedido[]
 
   @@index([estado, expiraEn])

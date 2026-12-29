@@ -26,7 +26,11 @@ const currencyFormatter = new Intl.NumberFormat('es-AR', {
 
 const orderStatusLabels: Record<string, string> = {
   PENDIENTE: 'Pendiente',
-  CONFIRMADO: 'Confirmado',
+  POR_PREPARAR: 'Por preparar',
+  LISTO: 'Listo para entregar',
+  ENTREGADO: 'Entregado',
+  REVISION_MANUAL: 'Revisión manual',
+  CONFIRMADO: 'Confirmado (histórico)',
   DESCARTADO: 'Descartado',
   EXPIRADO: 'Expirado',
 };

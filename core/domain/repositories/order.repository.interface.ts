@@ -1,4 +1,9 @@
-import type { Order, OrderStatus } from '../entities/order.entity';
+import type {
+  Order,
+  OrderAction,
+  OrderPaymentMethod,
+  OrderStatus,
+} from '../entities/order.entity';
 
 export interface ProductStockInfo {
   id: number;
@@ -32,11 +37,18 @@ export interface CreatedOrderResult {
   }[];
 }
 
+export interface MercadoPagoOrderPaymentResult {
+  paid: boolean;
+  status: OrderStatus | null;
+  requiresManualReview: boolean;
+}
+
 export interface AdminOrdersPage {
   orders: {
     id: number;
     status: OrderStatus;
     paid: boolean;
+    paymentMethod: OrderPaymentMethod;
     total: number;
     deliveryMethod: string;
     deliveryDetails: string;
@@ -69,6 +81,7 @@ export interface IOrderRepository {
     lines: ReservationLineInput[];
     deliveryMethod: string;
     deliveryDetails: string;
+    paymentMethod: OrderPaymentMethod;
     expiresAt: Date;
     productsMap: Map<number, ProductStockInfo>;
   }): Promise<CreatedOrderResult>;
@@ -80,7 +93,7 @@ export interface IOrderRepository {
     paymentId: string;
     preferenceId: string;
     amountInCents: number;
-  }): Promise<boolean>;
-  decideOrder(orderId: number, decision: 'confirm' | 'discard'): Promise<OrderStatus>;
+  }): Promise<MercadoPagoOrderPaymentResult>;
+  decideOrder(orderId: number, decision: OrderAction): Promise<OrderStatus>;
   getAdminOrdersPage(page: number, pageSize?: number): Promise<AdminOrdersPage>;
 }

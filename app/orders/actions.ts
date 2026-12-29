@@ -35,7 +35,7 @@ export async function createOrderReservationAction(input: {
   deliveryDetails: unknown;
 }): Promise<CreateReservationResult> {
   try {
-    const order = await createOrderUseCase.execute(input);
+    const order = await createOrderUseCase.execute(input, 'WHATSAPP');
     revalidatePath('/');
     revalidatePath('/admin');
     return {
@@ -50,7 +50,7 @@ export async function createOrderReservationAction(input: {
     };
   } catch (error) {
     if (error instanceof ZodError) {
-      return { success: false, error: error.errors[0]?.message ?? 'El pedido no es válido.' };
+      return { success: false, error: error.issues[0]?.message ?? 'El pedido no es válido.' };
     }
     if (error instanceof OrderReservationError) {
       if (error.unavailableLine) {
