@@ -104,7 +104,7 @@ async function persistProduct(
     return { success: true };
   } catch (error) {
     if (error instanceof ZodError) {
-      return { error: error.errors[0]?.message ?? 'Datos del producto inválidos.' };
+      return { error: error.issues[0]?.message ?? 'Datos del producto inválidos.' };
     }
     if (error instanceof ValidationError) return { error: error.message };
     return { error: error instanceof Error ? error.message : 'Error al guardar el producto.' };

@@ -32,7 +32,7 @@ export async function saveHeroSlide(input: HeroSlideInput) {
     return { success: true as const, ...result };
   } catch (error) {
     if (error instanceof ZodError) {
-      throw new Error(error.errors[0]?.message ?? 'Datos de slide inválidos.');
+      throw new Error(error.issues[0]?.message ?? 'Datos de slide inválidos.');
     }
     throw new Error(error instanceof Error ? error.message : 'No se pudo guardar el slide.');
   }

@@ -132,8 +132,6 @@ export function HeroManager({ initialSlides }: { initialSlides: HeroSlide[] }) {
         imagePublicId: draft.imagePublicId,
         tone: draft.tone,
       });
-      if (!result.success || typeof result.slideId !== 'number')
-        throw new Error(result.error ?? 'No se pudo guardar el slide.');
       const updatedDraft = { ...draft, id: result.slideId };
       setDraft(updatedDraft);
       setSlides((current) => {
@@ -152,7 +150,7 @@ export function HeroManager({ initialSlides }: { initialSlides: HeroSlide[] }) {
           slide.id === result.slideId ? savedSlide : slide
         );
       });
-      setNotice(result.warning ?? 'Slide guardado y publicado.');
+      setNotice('Slide guardado y publicado.');
       router.refresh();
     } catch (saveError) {
       setError(
@@ -174,12 +172,11 @@ export function HeroManager({ initialSlides }: { initialSlides: HeroSlide[] }) {
     setError('');
     setNotice('');
     try {
-      const result = await deleteHeroSlide(draft.id);
-      if (result.error) throw new Error(result.error);
+      await deleteHeroSlide(draft.id);
       const nextSlides = slides.filter((slide) => slide.id !== draft.id);
       setSlides(nextSlides);
       setDraft(draftFromSlide(nextSlides[0]));
-      setNotice(result.warning ?? 'Slide e imagen eliminados.');
+      setNotice('Slide e imagen eliminados.');
       router.refresh();
     } catch (deleteError) {
       setError(
@@ -199,12 +196,16 @@ export function HeroManager({ initialSlides }: { initialSlides: HeroSlide[] }) {
     [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
     setSlides(reordered);
     setError('');
-    const result = await reorderHeroSlides(reordered.map((slide) => slide.id));
-    if (result.error) {
-      setSlides(slides);
-      setError(result.error);
-    } else {
+    try {
+      await reorderHeroSlides(reordered.map((slide) => slide.id));
       router.refresh();
+    } catch (reorderError) {
+      setSlides(slides);
+      setError(
+        reorderError instanceof Error
+          ? reorderError.message
+          : 'No se pudo reordenar el carrusel.'
+      );
     }
   };
 

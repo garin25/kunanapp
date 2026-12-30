@@ -58,7 +58,7 @@ After running `npm run db:push`, execute `prisma/order-payment-state-backfill.sq
 
 Set `NEXT_PUBLIC_WHATSAPP_NUMBER` in the project-root `.env` file and in the production hosting environment. Use the international number with digits only (no `+`, spaces, or hyphens), for example `5491163524877`. This public variable sets the destination for both checkout orders and the WhatsApp link in the footer; restart the development server after changing it.
 
-Change `ORDER_RESERVATION_HOURS` in `lib/order-config.ts` to adjust the reservation duration. On Vercel, `vercel.json` schedules expiration checks every five minutes. Set a strong `CRON_SECRET` environment variable in the deployment so the scheduled endpoint can authenticate. Expired reservations are also released when a new reservation is made or the admin opens the orders panel.
+Change `ORDER_RESERVATION_HOURS` in `lib/order-config.ts` to adjust the reservation duration. On Vercel, `vercel.json` schedules expiration checks once per day (`0 4 * * *`). Set a strong `CRON_SECRET` environment variable in the deployment so the scheduled endpoint can authenticate. Expired reservations are also released during checkout when a new reservation is created and when the admin opens the orders panel.
 
 ### Mercado Pago Checkout Pro
 

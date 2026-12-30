@@ -779,7 +779,15 @@ function Taxonomies({
       setError('');
       setNotice('');
       try {
-        const result = await saveTaxonomy(kind, name, remove);
+        const nextItems = remove
+          ? (kind === 'brand' ? brands : categories).filter(
+              (item) => item !== name
+            )
+          : [...(kind === 'brand' ? brands : categories), name];
+        const result = await saveTaxonomy({
+          brands: kind === 'brand' ? nextItems : brands,
+          categories: kind === 'category' ? nextItems : categories,
+        });
         if (result.error) {
           setError(result.error);
           return;

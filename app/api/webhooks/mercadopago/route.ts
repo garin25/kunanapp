@@ -188,11 +188,8 @@ export async function POST(request: Request) {
     ) {
       rejectionReasons.push('preference_id no coincide con el pedido');
     }
-    if (
-      payment.currency_id &&
-      payment.currency_id.trim().toUpperCase() !== 'ARS'
-    ) {
-      rejectionReasons.push('currency_id no es ARS');
+    if (payment.currency_id !== 'ARS') {
+      rejectionReasons.push('currency_id falta o no es ARS');
     }
     if (amountInCents === null) {
       rejectionReasons.push('transaction_amount no es válido');
